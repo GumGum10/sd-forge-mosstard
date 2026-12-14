@@ -46,12 +46,16 @@ def weight_to_bias(weight: float, mapping: str = "linear") -> float:
     return 2.0 * (w - 1.0)
 
 
-def prompt_length_bias(valid_tokens: int, ref_tokens: int = 0, length_comp: float = 0.0) -> float:
+def prompt_length_bias(valid_tokens: int, ref_tokens: int = 0, length_comp: float = 0.0, max_bonus: float = 0.85) -> float:
+    """Log-scaled attention-logit compensation so 100+ token prompts don't dilute K=4 engrams.
+
+    Returns 0.0 for prompts <= ref_tokens (default 64) and caps smoothly at `max_bonus` (+0.85).
+    """
     if length_comp <= 0.0:
         return 0.0
     ref = float(ref_tokens if ref_tokens > 0 else 64)
     ratio = max(float(valid_tokens) / max(ref, 1.0), 1.0)
-    return float(length_comp) * math.log(ratio)
+    return min(float(max_bonus), float(length_comp) * math.log(ratio))
 
 
 def has_embedded_engrams(path: str | Path) -> bool:

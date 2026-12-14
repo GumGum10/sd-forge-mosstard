@@ -28,7 +28,7 @@ from typing import Any
 _OUTER_WEIGHT_RE = re.compile(r"^\(\s*(.+?)\s*:\s*([0-9]*\.?[0-9]+)\s*\)$")
 _TRAILING_WEIGHT_RE = re.compile(r"^(.+?)\s*:\s*([0-9]*\.?[0-9]+)$")
 _PAREN_GROUP_RE = re.compile(r"\(([^()]+)\)")
-_BY_PREFIX_RE = re.compile(r"^(?:by|artist|style(?:\s+of)?)\s*[:\s]\s*(.+)$", re.IGNORECASE)
+_BY_PREFIX_RE = re.compile(r"^(?:by\s+|by\s*:\s*|artist\s*:\s*|style(?:\s+of)?\s*:\s*)(.+)$", re.IGNORECASE)
 _INLINE_ENGRAM_TAG_RE = re.compile(
     r"<(?:engram|artist|tag|mosstard)\s*:\s*([^:>]+?)(?:\s*:\s*([0-9]*\.?[0-9]+))?\s*>",
     re.IGNORECASE,
@@ -73,6 +73,9 @@ _BARE_COMMON_STOPWORDS = frozenset({
     "style", "artist", "official", "original", "comic", "manga", "anime", "photo", "3d",
     "dragon", "tomato", "qr code", "qrcode", "tulip", "circle", "ketchup", "takoyaki",
     "nightcap", "magnet", "maneki-neko", "manekineko", "fish boy", "distortion", "hanetsuki",
+    "artist name", "artist request", "artist logo", "artist collaboration",
+    "taco", "barbarian", "watering", "toy block", "flippers", "koala", "asacoco",
+    "2010", "november", "plum", "plank", "nightmare", "spice", "michiyuki", "maze",
 })
 
 
@@ -568,41 +571,49 @@ class FuzzyEngramIndex:
 
             cleaned = _INLINE_WEIGHTED_BY_RE.sub(_sub_wby, cleaned)
 
-        # 4. Comma-segment scan supporting `by ...`, `@...`, and collision-safe bare/normal tags
-        segments = [seg.strip() for seg in cleaned.split(",")]
-        kept_segments: list[str] = []
+        # 4. Line- & comma-segment scan supporting `by ...`, `@...`, and collision-safe bare/normal tags
+        #    Splits on BOTH newlines and commas so `by mikozin\nmasterpiece, ...` matches cleanly!
+        kept_lines: list[str] = []
 
-        for seg in segments:
-            if not seg:
-                continue
-            low_seg = seg.lower()
-            inner_paren = seg[1:].lstrip() if seg.startswith("(") else ""
-            is_at = seg.startswith("@") or inner_paren.startswith("@")
-            is_by = bool(_BY_PREFIX_RE.match(seg)) or bool(inner_paren and _BY_PREFIX_RE.match(inner_paren))
+        for raw_line in cleaned.splitlines():
+            segments = [seg.strip() for seg in raw_line.split(",")]
+            kept_segments: list[str] = []
 
-            if is_at and match_at:
-                res, _ = self.resolve_one(seg, fuzzy_threshold=fuzzy_threshold)
-                if res is not None:
-                    found.append(res)
-                    if not strip_matched:
-                        kept_segments.append(seg)
+            for seg in segments:
+                if not seg:
                     continue
-            elif is_by and match_by:
-                res, _ = self.resolve_one(seg, fuzzy_threshold=fuzzy_threshold)
-                if res is not None:
-                    found.append(res)
-                    if not strip_matched:
-                        kept_segments.append(seg)
-                    continue
-            elif (not is_at and not is_by) and match_bare:
-                res = self.resolve_bare(seg, fuzzy_threshold=max(0.84, float(fuzzy_threshold)))
-                if res is not None:
-                    found.append(res)
-                    if not strip_matched:
-                        kept_segments.append(seg)
-                    continue
+                inner_paren = seg[1:].lstrip() if seg.startswith("(") else ""
+                is_at = seg.startswith("@") or inner_paren.startswith("@")
+                is_by = bool(_BY_PREFIX_RE.match(seg)) or bool(inner_paren and _BY_PREFIX_RE.match(inner_paren))
 
-            kept_segments.append(seg)
+                if is_at and match_at:
+                    res, _ = self.resolve_one(seg, fuzzy_threshold=fuzzy_threshold)
+                    if res is not None:
+                        found.append(res)
+                        if not strip_matched:
+                            kept_segments.append(seg)
+                        continue
+                elif is_by and match_by:
+                    res, _ = self.resolve_one(seg, fuzzy_threshold=fuzzy_threshold)
+                    if res is not None:
+                        found.append(res)
+                        if not strip_matched:
+                            kept_segments.append(seg)
+                        continue
+                elif (not is_at and not is_by) and match_bare:
+                    res = self.resolve_bare(seg, fuzzy_threshold=max(0.84, float(fuzzy_threshold)))
+                    if res is not None:
+                        found.append(res)
+                        if not strip_matched:
+                            kept_segments.append(seg)
+                        continue
+
+                kept_segments.append(seg)
+
+            line_out = ", ".join(kept_segments)
+            line_out = re.sub(r"\s*,\s*,+", ", ", line_out).strip(" ,")
+            if line_out:
+                kept_lines.append(line_out)
 
         # Deduplicate repeated hits of the exact same artist while preserving order
         dedup: list[ResolvedEngram] = []
@@ -612,6 +623,6 @@ class FuzzyEngramIndex:
                 seen_idx.add(r.index)
                 dedup.append(r)
 
-        cleaned_out = ", ".join(kept_segments)
+        cleaned_out = ", ".join(kept_lines)
         cleaned_out = re.sub(r"\s*,\s*,+", ", ", cleaned_out).strip(" ,")
         return cleaned_out, dedup
